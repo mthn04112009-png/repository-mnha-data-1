@@ -756,6 +756,9 @@
     .wd-page::before { display: none !important; }
     .wd-content { min-height: 0; background-image: none !important; }
     .wd-pubframe { display: block; height: auto; }
+    /* chân trang repository-mnha ở mọi trang khi in / lưu PDF */
+    .wd-canvas { padding-bottom: 22px !important; }
+    body::after { content: "repository-mnha"; position: fixed; left: 0; right: 0; bottom: 4px; text-align: center; font: 11px/1 system-ui, Arial, sans-serif; color: #64748b; }
 }
 
 @media (max-width: 900px) {

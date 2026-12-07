@@ -293,6 +293,7 @@ function publicDocument(doc) {
         `.wd-doc{width:${w}px;min-height:${h}px;margin:0 auto;background:#fff;box-sizing:border-box;padding:${m.top}px ${m.right}px ${m.bottom}px ${m.left}px;box-shadow:0 12px 34px rgba(15,23,42,.18);border-radius:2px}` +
         `.wd-doc>.wd-content{min-height:${Math.max(120, h - m.top - m.bottom)}px}` +
         `@media(max-width:900px){.wd-doc{width:100%;min-height:0;padding:28px 22px}.wd-doc>.wd-content{min-height:0}}` +
-        `@media print{html,body{background:#fff}body{padding:0}.wd-doc{width:auto;min-height:0;box-shadow:none;border-radius:0;padding:0}}` +
-        `</style></head><body><div class="wd-doc"><div class="wd-content">${doc.html}</div></div></body></html>`;
+        `.wd-brand{display:none;font:11px/1 system-ui,Arial,sans-serif;color:#64748b;text-align:center}` +
+        `@media print{html,body{background:#fff}body{padding:0}.wd-doc{width:auto;min-height:0;box-shadow:none;border-radius:0;padding:0 0 22px}.wd-brand{display:block;position:fixed;left:0;right:0;bottom:4px}}` +
+        `</style></head><body><div class="wd-doc"><div class="wd-content">${doc.html}</div></div><div class="wd-brand">repository-mnha</div></body></html>`;
 }
