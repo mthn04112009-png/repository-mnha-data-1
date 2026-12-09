@@ -64,7 +64,7 @@
             var ct = new Uint8Array(len + 16);
             ct.set(u8.subarray(s, e), 0); ct.set(u8.subarray(pos + 16, pos + 32), len);     // WebCrypto: bản mã nối thẻ xác thực ở cuối
             var plain;
-            try { plain = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: u8.subarray(pos + 4, pos + 16), additionalData: aadOf(idx), tagLength: 128 }, key, ct)); }
+            try { plain = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: u8.slice(pos + 4, pos + 16), additionalData: aadOf(idx), tagLength: 128 }, key, ct)); }      // slice(): bản sao riêng — Safari/WebKit không ổn định khi nhận view có byteOffset
             catch (_) { throw fail('Phần ' + (index + 1) + ' sai khoá, bị sửa hoặc sai thứ tự — không giải mã được.', 'AUTH'); }
             out.push(plain); total += plain.length; pos = e; idx++;
         }
@@ -76,9 +76,11 @@
     }
 
     async function fetchPart(p) {
-        var r;
-        try { r = await fetch(p.url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); }
-        catch (_) { throw fail('Không tải được phần ' + (p.i + 1) + ' từ GitHub (mạng hoặc bị chặn).', 'RAW'); }
+        var r, tries = 0;
+        for (;;) {
+            try { r = await fetch(p.url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }); break; }
+            catch (_) { if (++tries >= 3) throw fail('Không tải được phần ' + (p.i + 1) + ' từ GitHub (mạng hoặc bị chặn).', 'RAW'); await new Promise(function (ok) { setTimeout(ok, 400 * tries); }); }      // Safari hay báo "Load failed" thoáng qua → thử lại tối đa 3 lần
+        }
         if (!r.ok) throw fail('Không tải được phần ' + (p.i + 1) + ' từ GitHub (HTTP ' + r.status + (r.status === 404 ? ' — repo chưa công khai?' : '') + ').', 'RAW', r.status);
         return new Uint8Array(await r.arrayBuffer());
     }
@@ -105,7 +107,9 @@
         }
         return out;
     }
-    async function toBlob(info, opt) { return new Blob(await readAll(info, opt), { type: info.mime || 'application/octet-stream' }); }
+    var EXT_MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', txt: 'text/plain;charset=utf-8' };
+    function mimeFor(info) { var m = info && info.mime; if (m && m !== 'application/octet-stream') return m; var e = String(info && info.name || '').split('.').pop().toLowerCase(); return EXT_MIME[e] || m || 'application/octet-stream'; }
+    async function toBlob(info, opt) { return new Blob(await readAll(info, opt), { type: mimeFor(info) }); }      // Safari cần blob có đúng MIME (application/pdf, image/*) mới hiện được
 
     // Gói nhiều file thành 1 .zip ngay ở trình duyệt. items: [{ name, dir? }] — dir = đường dẫn thư mục con tương đối ("a/b") để zip giữ nguyên cấu trúc thư mục;
     // infoOf(item) → Promise<info của /open hoặc /f/key>; cần MnhaZip (zipKit.js).
@@ -137,9 +141,10 @@
 
     function save(blob, name) {
         var url = URL.createObjectURL(blob), a = document.createElement('a');
-        a.href = url; a.download = String(name || 'file'); a.style.display = 'none';
+        if (typeof a.download === 'undefined' && typeof window !== 'undefined' && typeof window.open === 'function') { window.open(url, '_blank'); setTimeout(function () { URL.revokeObjectURL(url); }, 120000); return; }      // trình duyệt cũ không hỗ trợ thuộc tính download
+        a.href = url; a.download = String(name || 'file'); a.rel = 'noopener'; a.style.display = 'none';
         document.body.appendChild(a); a.click();
-        setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 4000);
+        setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 60000);      // Safari/iOS cần blob URL sống lâu hơn 4 giây thì file lớn mới tải xong
     }
 
     var api = { supported: supported, readAll: readAll, toBlob: toBlob, zipAll: zipAll, save: save, decryptPart: decryptPart, importKey: importKey, importEncryptKey: importEncryptKey, encryptPart: encryptPart, b64ToBytes: b64ToBytes };

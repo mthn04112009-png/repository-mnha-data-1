@@ -55,9 +55,16 @@
                 .catch(function (e) { say((e && e.message ? e.message : 'Không đọc được file PowerPoint.') + ' Bạn có thể bấm "Tải về" để mở bằng PowerPoint.', true); });
             return;
         }
-        var url = URL.createObjectURL(bl);
+        var url = URL.createObjectURL(bl.type ? bl : new Blob([bl], { type: kind === 'pdf' ? 'application/pdf' : bl.type }));
         if (kind === 'image') { var im = document.createElement('img'); im.src = url; im.alt = name; if (window.ImgZoom) view.appendChild(window.ImgZoom.attach(im, { maxH: 'calc(100vh - 170px)' }).el); else view.appendChild(im); }
-        else if (kind === 'pdf') { var f = document.createElement('iframe'); f.src = url; f.title = name; view.appendChild(f); }
+        else if (kind === 'pdf') {
+            var webkit = /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent) || (/\bSafari\//.test(navigator.userAgent) && !/\b(Chrome|Chromium|Edg|OPR|Android)\//.test(navigator.userAgent)) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            var f = document.createElement('iframe'); f.src = url; f.title = name; view.appendChild(f);
+            if (webkit) {       // Safari/iOS: khung PDF nhúng hay trắng hoặc chỉ hiện trang 1 → thêm nút mở PDF ở tab riêng (trình xem PDF của Safari)
+                var o = document.createElement('a'); o.className = 'btn'; o.href = url; o.target = '_blank'; o.rel = 'noopener'; o.textContent = 'Mở PDF toàn màn hình'; o.style.cssText = 'display:inline-block;margin-bottom:10px';
+                view.insertBefore(o, f);
+            }
+        }
     }
     if (pdfBtn) pdfBtn.onclick = function () {      // Tải PDF: hộp thoại In (chọn "Lưu dưới dạng PDF"), khổ giấy + lề đúng như file Word
         pdfBtn.disabled = true;
