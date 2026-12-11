@@ -313,8 +313,10 @@
         'do', 'double', 'else', 'enum', 'false', 'float', 'for', 'if', 'int', 'long', 'namespace',
         'new', 'nullptr', 'NULL', 'operator', 'private', 'public', 'return', 'short', 'signed',
         'sizeof', 'static', 'static_cast', 'struct', 'switch', 'this', 'true', 'typedef',
-        'unsigned', 'using', 'void', 'while', 'try', 'catch', 'throw'
+        'unsigned', 'using', 'void', 'while', 'try', 'catch', 'throw', 'goto'
     ]);
+    // Toán tử dạng chữ của C++ (not/and/or/...): chuyển thành toán tử thường ngay ở bộ tách từ
+    var ALT_OPS = { not: '!', and: '&&', or: '||', not_eq: '!=', xor: '^', bitand: '&', bitor: '|', compl: '~', and_eq: '&=', or_eq: '|=', xor_eq: '^=' };
 
     var EXC_PARENT = {
         exception: null, logic_error: 'exception', runtime_error: 'exception', bad_alloc: 'exception', bad_cast: 'exception',
@@ -400,6 +402,7 @@
                 if (word === 'true') tokens.push({ type: 'bool', val: true, line: line });
                 else if (word === 'false') tokens.push({ type: 'bool', val: false, line: line });
                 else if (word === 'NULL' || word === 'nullptr') tokens.push({ type: 'num', val: 0, isFloat: false, line: line });
+                else if (Object.prototype.hasOwnProperty.call(ALT_OPS, word)) tokens.push({ type: 'op', val: ALT_OPS[word], line: line });
                 else if (KEYWORDS.has(word)) tokens.push({ type: 'kw', val: word, line: line });
                 else tokens.push({ type: 'id', val: word, line: line });
                 i = k; continue;
@@ -442,6 +445,8 @@
 
     function parse(tokens) {
         var pos = 0;
+        var I_ = { base: 'int', ptr: 0, isRef: false, templateArgs: null }, LL_ = { base: 'long long', ptr: 0, isRef: false, templateArgs: null };
+        var typedefArgs = { pii: [I_, I_], pll: [LL_, LL_], vi: [I_], vll: [LL_] };      // đối số template của bí danh (typedef pair<double,double> Diem; → Diem vẫn biết là pair<double,double>)
         var typedefs = { ll: 'long long', ull: 'unsigned long long', ld: 'double', pii: 'pair<int,int>', vi: 'vector<int>', pll: 'pair<long long,long long>', vll: 'vector<long long>', int64_t: 'long long', uint64_t: 'unsigned long long', int32_t: 'int', uint32_t: 'unsigned int', int16_t: 'short', uintmax_t: 'unsigned long long', streamsize: 'long long', ostream: 'ostream', istream: 'istream' };
         var structNames = new Set();
 
@@ -501,6 +506,7 @@
                 } else break;
             }
             var base = nameParts.join(' ');
+            var tdArgs = Object.prototype.hasOwnProperty.call(typedefArgs, base) ? typedefArgs[base] : null;
             if (typedefs[base]) base = typedefs[base];
             if (base.indexOf('<') > 0) base = base.slice(0, base.indexOf('<'));
             base = base.replace(/^signed (?=int|long|short|char)/, '').replace(/^(long long|long|short|unsigned long long|unsigned long|unsigned short|unsigned) int$/, '$1').replace(/^long unsigned$/, 'unsigned long');
@@ -540,6 +546,7 @@
                     expect('op', '>', 'Thiếu ">" đóng kiểu dữ liệu');
                 }
             }
+            if (!templateArgs && tdArgs) templateArgs = tdArgs;
             // vector<T>::iterator / list<T>::const_iterator / map<K,V>::iterator ... → iterator: kiểu suy ra từ giá trị khởi tạo (như auto);
             // vector<T>::size_type → size_t; vector<T>::value_type → T
             while (peek().type === 'op' && peek().val === '::' && peek(1).type === 'id' && templateArgs) {
@@ -589,6 +596,7 @@
                         expect('op', '=');
                         var ty = parseType();
                         typedefs[alias] = ty.base;
+                        if (ty.templateArgs) typedefArgs[alias] = ty.templateArgs; else delete typedefArgs[alias];
                         expect('op', ';');
                     }
                     continue;
@@ -608,6 +616,7 @@
                     var ty2 = parseType();
                     var alias2 = expect('id').val;
                     typedefs[alias2] = ty2.base;
+                    if (ty2.templateArgs) typedefArgs[alias2] = ty2.templateArgs; else delete typedefArgs[alias2];
                     expect('op', ';');
                     continue;
                 }
@@ -784,9 +793,13 @@
         }
 
         function parseVarDeclsAfterType(ty) {
-            var decls = [];
+            var decls = [], ty0 = ty;
             while (true) {
-                if (decls.length > 0) while (match('op', '*')) {} // hỗ trợ int *a, *b;
+                if (decls.length > 0) {                          // char x[100], *q = x, *p;  → mỗi biến có số dấu * riêng
+                    var stars = 0;
+                    while (match('op', '*')) stars++;
+                    ty = stars === ty0.ptr ? ty0 : Object.assign({}, ty0, { ptr: stars });
+                }
                 var name = expect('id', null, 'Thiếu tên biến').val;
                 var dims = [];
                 while (match('op', '[')) {
@@ -834,6 +847,11 @@
             var t = peek(), line = t.line;
             if (match('op', ';')) return { type: 'empty', line: line };
             if (t.val === '{') return parseBlock();
+            if (t.type === 'id' && peek(1).type === 'op' && peek(1).val === ':') {            // nhãn goto:  B1: câu_lệnh
+                next(); next();
+                var lbStmt = peek().val === '}' ? { type: 'empty', line: line } : parseStmt();
+                return { type: 'label', name: t.val, stmt: lbStmt, line: line };
+            }
             if (match('kw', 'if')) {
                 expect('op', '(');
                 var cond = parseExpr();
@@ -944,6 +962,7 @@
                 expect('op', ';');
                 return { type: 'throw', expr: thExpr, line: line };
             }
+            if (match('kw', 'goto')) { var gLabel = expect('id').val; expect('op', ';'); return { type: 'goto', label: gLabel, line: line }; }
             if (match('kw', 'break')) { expect('op', ';'); return { type: 'break', line: line }; }
             if (match('kw', 'continue')) { expect('op', ';'); return { type: 'continue', line: line }; }
             if (isTypeStart(pos)) {
@@ -1001,7 +1020,7 @@
             if (match('op', '?')) {
                 var tExpr = parseExpr();
                 expect('op', ':');
-                var fExpr = parseTernary();
+                var fExpr = parseAssign();
                 return { type: 'ternary', cond: cond, t: tExpr, f: fExpr, line: cond.line };
             }
             return cond;
@@ -1053,6 +1072,18 @@
                 var sArg = isTypeStart(pos) ? { type: 'sizeof_type', ty: parseType() } : parseExpr();
                 expect('op', ')');
                 return { type: 'sizeof', arg: sArg, line: t.line };
+            }
+            // ép kiểu dạng hàm: char(x), int(x), double(x), long(x)...
+            if (t.type === 'kw' && /^(int|char|double|float|long|short|unsigned|signed|bool)$/.test(t.val)) {
+                var fcSave = pos, fcTy = parseType();
+                if (peek().val === '(') {
+                    next();
+                    var fcEx;
+                    if (match('op', ')')) fcEx = { type: 'lit', kind: 'num', val: 0, line: t.line };
+                    else { fcEx = parseExpr(); expect('op', ')'); }
+                    return { type: 'cast', target: fcTy, expr: fcEx, line: t.line };
+                }
+                pos = fcSave;
             }
             // C-style cast: (double)x
             if (t.val === '(' && isTypeStart(pos + 1)) {
@@ -1337,6 +1368,7 @@
 
         function formatVal(v) {
             var s;
+            if (v && v.__cp) return cpStr(v);
             if (typeof v === 'boolean') s = v ? '1' : '0';
             else if (v && v.__cppType === 'double') {
                 s = formatFloat(v.val);
@@ -1409,14 +1441,14 @@
             }
             return bigArith(op, a, b, line);
         }
-        function binNum(op, lv, rv, lnode, rnode, line) {
+        function binNum(op, lv, rv, lnode, rnode, line, env) {
             var a = typeof lv === 'bigint' ? lv : toNum(lv), b = typeof rv === 'bigint' ? rv : toNum(rv);
             switch (op) {
                 case '+': case '-': case '*': return arith(op, a, b, line);
                 case '/': {
                     var isFl = function (nd, v) { if (nd && nd.type === 'unary' && (nd.op === '-' || nd.op === '+') && nd.expr && nd.expr.isFloat) return true; return nd && (nd.isFloat || (nd.type === 'cast' && /^(float|double|long double)$/.test(nd.target.base))) || (v && v.__cppType === 'double') || (typeof v === 'number' && !Number.isInteger(v)); };
-                    var li = typeof a === 'bigint' || (!(lv && lv.__cppType === 'char') && Number.isInteger(a) && !isFl(lnode, lv));
-                    var ri = typeof b === 'bigint' || (!(rv && rv.__cppType === 'char') && Number.isInteger(b) && !isFl(rnode, rv));
+                    var li = typeof a === 'bigint' || (!(lv && lv.__cppType === 'char') && Number.isInteger(a) && !isFl(lnode, lv) && !(env && nodeIsFloat(lnode, env)));
+                    var ri = typeof b === 'bigint' || (!(rv && rv.__cppType === 'char') && Number.isInteger(b) && !isFl(rnode, rv) && !(env && nodeIsFloat(rnode, env)));
                     if (li && ri && b == 0) throw fault('SIGFPE', line, 'chia số nguyên cho 0 (toán tử /)');      // số thực chia 0 → inf/nan, không lỗi
                     if (li && ri) return (typeof a === 'bigint' || typeof b === 'bigint' || Math.abs(a) > 1e15) ? bigArith('/', a, b, line) : Math.trunc(a / b);
                     return Number(a) / Number(b);
@@ -1604,7 +1636,7 @@
             k = toRaw(k);
             if (k && typeof k === 'object') {
                 if (k.__stl === 'pair') return '(' + keyStr(k.first) + ',' + keyStr(k.second) + ')';
-                var P = pfOf(k); if (P) return '[' + P.map(keyStr).join(',') + ']';
+                var P = pfOf(k); if (P) return P.length === 2 ? '(' + keyStr(P[0]) + ',' + keyStr(P[1]) + ')' : '[' + P.map(keyStr).join(',') + ']';      // {x,y} thô == pair(x,y)
                 if (k.__struct) return 'S' + k.__struct + '{' + Object.keys(k.fields).map(function (f) { return keyStr(k.fields[f]); }).join(',') + '}';
                 if (k.__stl === 'bitset') return 'b' + k.v;
                 return 'o' + String(k);
@@ -1642,20 +1674,48 @@
             return false;
         }
         function mkMIt(m, pos) { return { __mit: true, owner: m, keys: mapKeys(m), pos: pos }; }
-        function isIt(v) { return !!(v && (v.__iter || v.__mit || v.__sit)); }
+        function isIt(v) { return !!(v && (v.__iter || v.__mit || v.__sit || v.__cp)); }
+        // con trỏ char* trỏ vào mảng char (lưu dạng chuỗi JS): char x[N], *p = x; *p++ ...  → {__cp, lv: biến chuỗi sống, off}
+        function cpStr(p) { var t = String(p.lv.get()); return t.slice(p.off); }
+        function cpSet(p, v) {
+            var t = String(p.lv.get()), c = (v && typeof v === 'object') ? Number(v.val) : Number(typeof v === 'string' ? v.charCodeAt(0) : v);
+            while (t.length < p.off) t += '\0';
+            var ch = String.fromCharCode(c & 255);
+            p.lv.set(t.slice(0, p.off) + ch + t.slice(p.off + 1));
+            if (c === 0) p.lv.set(String(p.lv.get()).slice(0, p.off));        // ghi '\0' → kết thúc chuỗi
+        }
+        async function charPtrFrom(nd, env) {
+            var off = 0;
+            if (nd && nd.type === 'bin' && nd.op === '+' && nd.left.type === 'id') { off = Math.trunc(toNum(await evalExpr(nd.right, env))); nd = nd.left; }
+            else if (nd && nd.type === 'unary' && nd.op === '&' && nd.expr.type === 'index' && nd.expr.obj.type === 'id') { off = Math.trunc(toNum(await evalExpr(nd.expr.idx, env))); nd = nd.expr.obj; }
+            if (!nd || nd.type !== 'id') return null;
+            var rv = resolveVar(env, nd.val);
+            if (!rv || rv.isRef || !rv.ety || rv.ety.base !== 'char' || rv.ety.ptr || rv.nd !== 1 || typeof rv.val !== 'string') return null;
+            return { __cp: true, lv: makeLValue(function () { return rv.val; }, function (v) { rv.val = v; }), off: off };
+        }
         function itDeref(it) {
+            if (it.__cp) return { __cppType: 'char', val: String(it.lv.get()).charCodeAt(it.off) || 0 };
             if (it.__iter) return it.__iter[it.idx];
             if (it.__mit) { var ks = it.keys[it.pos]; return ks === undefined ? 0 : mapPairAt(it.owner, ks); }
             if (it.__sit) return { __cppType: 'char', val: it.str.charCodeAt(it.idx) || 0 };
             return undefined;
         }
         function itStep(it, d) {
-            if (it.__iter) return { __iter: it.__iter, idx: it.idx + d };
+            if (it.__cp) return { __cp: true, lv: it.lv, off: it.off + d };
+            if (it.__iter) return it.rev ? { __iter: it.__iter, idx: it.idx - d, rev: true } : { __iter: it.__iter, idx: it.idx + d };
             if (it.__mit) return { __mit: true, owner: it.owner, keys: it.keys, pos: it.pos + d };
             if (it.__sit) return { __sit: true, objNode: it.objNode, str: it.str, idx: it.idx + d };
             return it;
         }
-        function itPos(it) { return it.__iter ? it.idx : it.__mit ? it.pos : it.idx; }
+        function itPos(it) { return it.__cp ? it.off : it.__iter ? (it.rev ? it.__iter.length - 1 - it.idx : it.idx) : it.__mit ? it.pos : it.idx; }
+        // Dải lặp ngược (rbegin/rend): xem mảng như đã đảo → V[p] = D[n-1-p]; mọi thuật toán dùng getRange chạy y như dải xuôi
+        function revView(D) {
+            var n = D.length;
+            return new Proxy(D, {
+                get: function (t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? t[n - 1 - (+k)] : t[k]; },
+                set: function (t, k, v) { if (typeof k === 'string' && /^\d+$/.test(k)) t[n - 1 - (+k)] = v; else t[k] = v; return true; }
+            });
+        }
         function coerceElem(ty, x) {                // {a,b} → pair / vector / struct theo kiểu phần tử
             if (!ty || !Array.isArray(x)) return x;
             if (ty.base === 'pair') return { __stl: 'pair', first: coerceElem(ty.templateArgs && ty.templateArgs[0], x[0]), second: coerceElem(ty.templateArgs && ty.templateArgs[1], x[1]) };
@@ -1969,6 +2029,7 @@
             if (node.type === 'unary' && node.op === '*') {
                 var dp = await evalExpr(node.expr, env);
                 if (dp && dp.__ptr) return dp.lv;
+                if (dp && dp.__cp) return makeLValue(function () { return itDeref(dp); }, function (v) { cpSet(dp, v); });
                 if (dp && dp.__iter) return makeLValue(function () { return dp.__iter[dp.idx]; }, function (v) { dp.__iter[dp.idx] = v; });
                 if (dp && dp.__mit) return makeLValue(function () { return itDeref(dp); }, function () { });
                 if (Array.isArray(dp)) return makeLValue(function () { return dp[0]; }, function (v) { dp[0] = v; });
@@ -2011,6 +2072,10 @@
                 if (Array.isArray(obj)) {
                     var ai = Math.trunc(toNum(idx));
                     return makeLValue(function () { return obj[ai] !== undefined ? obj[ai] : 0; }, function (v) { obj[ai] = v; });
+                }
+                if (obj && (obj.__cp || obj.__iter)) {                       // p[i] với con trỏ/iterator = *(p + i)
+                    var pit = itStep(obj, Math.trunc(toNum(idx)));
+                    return pit.__cp ? makeLValue(function () { return itDeref(pit); }, function (v) { cpSet(pit, v); }) : makeLValue(function () { return pit.__iter[pit.idx]; }, function (v) { pit.__iter[pit.idx] = v; });
                 }
                 if (typeof obj === 'string') {
                     var si = Math.trunc(toNum(idx));
@@ -2190,7 +2255,7 @@
                         return tieV;
                     }
                     var alv = await evalLValue(node.left, env);
-                    var rhs = await evalExpr(node.right, env);
+                    var rhs = (node.op === '=' && alv.ty && alv.ty.ptr === 1 && alv.ty.base === 'char' && await charPtrFrom(node.right, env)) || await evalExpr(node.right, env);
                     if (node.op === '=') { alv.set(cloneIfValue(rhs, alv.ty)); return alv.get(); }
                     var cur = alv.get();
                     if (cur && cur.__struct) {
@@ -2201,7 +2266,7 @@
                     }
                     if (cur && cur.__stl === 'bitset') { alv.set(bsBin(node.op.slice(0, -1), cur, rhs, node.line)); return alv.get(); }
                     if (node.op === '+=' && typeof cur === 'string') { alv.set(strGrow(cur + formatVal(rhs))); return alv.get(); }
-                    var res = binNum(node.op.slice(0, -1), cur, rhs, null, node.right, node.line);
+                    var res = binNum(node.op.slice(0, -1), cur, rhs, node.left, node.right, node.line, env);
                     alv.set(res);
                     return alv.get();
                 }
@@ -2214,7 +2279,7 @@
                             if (sval0 && sval0.__struct && funcOv['operator<<']) { await invokeFunc(pickFunc('operator<<', [lstream, sval0]), [lstream, sval0], [], env, null); return lstream; }
                             if (sval0 && sval0.__manip === 'endl') streamWrite(lstream, '\n');
                             else if (sval0 && sval0.__manip) { if (sval0.__manip === 'fixed') fixedFmt = true; else if (sval0.__manip === 'setprecision') precisionFmt = sval0.n; else if (sval0.__manip === 'setw') nextWidth = sval0.n; }
-                            else streamWrite(lstream, formatVal(sval0));
+                            else streamWrite(lstream, formatVal(typeof sval0 === 'number' && Number.isInteger(sval0) && nodeIsFloat(node.right, env) ? { __cppType: 'double', val: sval0 } : sval0));
                             return lstream;
                         }
                         if (lstream && (lstream.__io === 'cout' || lstream.__io === 'cerr')) {
@@ -2229,7 +2294,7 @@
                             else if (rval && rval.__manip === 'setprecision') precisionFmt = rval.n;
                             else if (rval && rval.__manip === 'setw') nextWidth = rval.n;
                             else if (rval && rval.__manip === 'setfill') nextFill = rval.c;
-                            else emitOut(formatVal(rval), kind);
+                            else emitOut(formatVal(typeof rval === 'number' && Number.isInteger(rval) && nodeIsFloat(node.right, env) ? { __cppType: 'double', val: rval } : rval), kind);      // A.x kiểu double giá trị 0 → fixed in 0.0000
                             return lstream;
                         }
                     }
@@ -2306,7 +2371,7 @@
                     if ((node.op === '==' || node.op === '!=' || node.op === '<' || node.op === '<=' || node.op === '>' || node.op === '>=') && typeof lv === 'string' && typeof rv === 'string') {
                         return node.op === '==' ? lv === rv : node.op === '!=' ? lv !== rv : node.op === '<' ? lv < rv : node.op === '<=' ? lv <= rv : node.op === '>' ? lv > rv : lv >= rv;
                     }
-                    return binNum(node.op, lv, rv, node.left, node.right, node.line);
+                    return binNum(node.op, lv, rv, node.left, node.right, node.line, env);
                 }
                 case 'index': {
                     var arr = await evalExpr(node.obj, env);
@@ -2324,6 +2389,7 @@
                     }
                     if (Array.isArray(arr)) return arr[idx] !== undefined ? arr[idx] : 0;
                     if (typeof arr === 'string') return { __cppType: 'char', val: arr.charCodeAt(idx) || 0 };
+                    if (arr && (arr.__cp || arr.__iter)) return itDeref(itStep(arr, idx));
                     return 0;
                 }
                 case 'member': {
@@ -2408,6 +2474,75 @@
             var t = rv.sty || rv.ty;
             if (el) t = t && t.base === 'vector' && t.templateArgs ? t.templateArgs[0] : null;
             return t && structs[t.base] ? t.base : null;
+        }
+        // ---- kiểu TĨNH (khai báo) của biểu thức: để biết A.x / 2, v[i].first / 2, mang[i] / 2 ... là số thực dù giá trị đang là số nguyên ----
+        var FLOAT_FNS = new Set(['sqrt', 'pow', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log', 'log2', 'log10', 'fabs', 'floor', 'ceil', 'hypot', 'cbrt', 'fmod', 'trunc', 'round', 'sinh', 'cosh', 'tanh']);
+        function isFloatType(t) { return !!t && !t.ptr && (t.base === 'double' || t.base === 'float' || t.base === 'long double'); }
+        function findFieldType(sName, prop) {
+            for (var st = structs[sName]; st; st = st.base ? structs[st.base] : null) {
+                var f = (st.fields || []).filter(function (x) { return x.name === prop; })[0];
+                if (f) return { t: f.varType, ad: (f.dims || []).length };
+            }
+            return null;
+        }
+        function staticTy(nd, env) {                // → { t: kiểu, ad: số chiều mảng còn lại } hoặc null nếu không biết
+            if (!nd) return null;
+            if (nd.type === 'id') {
+                var rv = resolveVar(env, nd.val);
+                if (!rv) return null;
+                if (rv.ety) return { t: rv.ety, ad: rv.nd || 0 };
+                var t0 = rv.sty || rv.ty;
+                return t0 ? { t: t0, ad: 0 } : null;
+            }
+            if (nd.type === 'member') {
+                var so = staticTy(nd.obj, env);
+                if (!so || so.ad > 0) return null;
+                var tt = so.t;
+                if (tt.base === 'pair' && tt.templateArgs && (nd.prop === 'first' || nd.prop === 'second')) { var pa = tt.templateArgs[nd.prop === 'first' ? 0 : 1]; return pa ? { t: pa, ad: 0 } : null; }
+                if (structs[tt.base]) return findFieldType(tt.base, nd.prop);
+                return null;
+            }
+            if (nd.type === 'index') {
+                var si = staticTy(nd.obj, env);
+                if (!si) return null;
+                if (si.ad > 0) return { t: si.t, ad: si.ad - 1 };
+                var ti = si.t, ta = ti.templateArgs || [];
+                if (ti.ptr > 0) return { t: { base: ti.base, ptr: ti.ptr - 1, templateArgs: ti.templateArgs }, ad: 0 };
+                if ((ti.base === 'vector' || ti.base === 'deque' || ti.base === 'array') && ta[0]) return { t: ta[0], ad: 0 };
+                if ((ti.base === 'map' || ti.base === 'unordered_map') && ta[1]) return { t: ta[1], ad: 0 };
+                return null;
+            }
+            return null;
+        }
+        function rangeElemTy(nd, env) {             // kiểu phần tử của dải [begin,end): C[0]+1, a.begin(), d, &a[0] ...
+            while (nd) {
+                if (nd.type === 'bin' && (nd.op === '+' || nd.op === '-')) nd = nd.left;
+                else if (nd.type === 'unary' && nd.op === '&') nd = nd.expr;
+                else if (nd.type === 'call' && nd.callee && nd.callee.type === 'member' && /^(begin|end|rbegin|rend)$/.test(nd.callee.prop)) nd = nd.callee.obj;
+                else break;
+            }
+            var st = staticTy(nd, env);
+            if (!st) return null;
+            var t = st.t, ta = t.templateArgs || [];
+            if (st.ad === 0 && (t.base === 'vector' || t.base === 'deque' || t.base === 'array') && ta[0]) return ta[0];
+            return st.ad > 0 || t.ptr > 0 || !ta.length ? { base: t.base, ptr: 0, templateArgs: t.templateArgs } : null;
+        }
+        function nodeIsFloat(nd, env) {
+            if (!nd) return false;
+            switch (nd.type) {
+                case 'lit': return !!nd.isFloat;
+                case 'cast': return isFloatType(nd.target);
+                case 'unary': return (nd.op === '-' || nd.op === '+') ? nodeIsFloat(nd.expr, env) : false;
+                case 'bin': return (nd.op === '+' || nd.op === '-' || nd.op === '*' || nd.op === '/') ? (nodeIsFloat(nd.left, env) || nodeIsFloat(nd.right, env)) : false;
+                case 'ternary': return nodeIsFloat(nd.t, env) || nodeIsFloat(nd.f, env);
+                case 'assign': return nodeIsFloat(nd.left, env);
+                case 'comma': return nodeIsFloat(nd.right, env);
+                case 'call':
+                    if (nd.callee && nd.callee.type === 'id') { var cn = nd.callee.val; if (FLOAT_FNS.has(cn)) return true; var cf = funcs[cn]; return !!(cf && isFloatType(cf.retType)); }
+                    return false;
+                case 'id': case 'member': case 'index': { var s = staticTy(nd, env); return !!s && s.ad === 0 && isFloatType(s.t); }
+            }
+            return false;
         }
         function sliceIfDerived(v, ty) {            // QLH a = dienTu;  → "cắt" bỏ phần của lớp con, chỉ còn phần lớp cha
             if (!ty || ty.ptr > 0 || ty.isRef || !v || !v.__struct || v.__struct === ty.base || !structs[ty.base]) return v;
@@ -2785,6 +2920,8 @@
                     case 'at': { var ai = N(a[0]); if (ai < 0 || ai >= D.length) cppThrow('out_of_range', (mObj.__stl === 'deque' ? 'deque' : 'vector') + '::_M_range_check: __n (which is ' + ai + ') >= this->size() (which is ' + D.length + ')'); return D[ai]; }
                     case 'begin': return { __iter: D, idx: 0 };
                     case 'end': return { __iter: D, idx: D.length };
+                    case 'rbegin': case 'crbegin': return { __iter: D, idx: D.length - 1, rev: true };
+                    case 'rend': case 'crend': return { __iter: D, idx: -1, rev: true };
                     case 'resize': {
                         var sz = Math.max(0, N(a[0])), old = D.length;
                         if (sz > old) memReserve((sz - old) * 8);
@@ -3133,7 +3270,10 @@
                 case 'fill': case 'fill_n': {
                     if (fn === 'fill_n') { var fb = args[0].__iter ? args[0] : { __iter: args[0], idx: 0 }; for (var fni = 0; fni < toNum(args[1]); fni++) fb.__iter[fb.idx + fni] = args[2]; return 0; }
                     var fs = getRange(args[0], args[1]);
-                    for (var fi = fs.l; fi < fs.r; fi++) fs.arr[fi] = cloneVal(args[2]);
+                    var fillTy = rangeElemTy(node.args[0], env), fillV = args[2];
+                    if (fillTy && typeof fillV !== 'object' && !fillTy.ptr && (isIntType(fillTy) || fillTy.base === 'bool' || fillTy.base === 'char' || isFloatType(fillTy))) fillV = castVal(fillV, fillTy);      // fill(mảng int, ..., 1e-9) → ép về int như C++
+                    else if (fillV && fillV.__cppType === 'double' && fillTy && isIntType(fillTy)) fillV = castVal(fillV, fillTy);
+                    for (var fi = fs.l; fi < fs.r; fi++) fs.arr[fi] = cloneVal(fillV);
                     return 0;
                 }
                 case 'accumulate': {
@@ -3248,9 +3388,16 @@
                     return { __iter: rarr, idx: rt.idx + seg.length - k };
                 }
                 case 'partial_sum': {
-                    var ps = getRange(args[0], args[1]), pd = args[2].__iter ? args[2] : { __iter: args[2], idx: 0 }, run = 0;
-                    for (var psi = ps.l; psi < ps.r; psi++) { run += toNum(ps.arr[psi]); pd.__iter[pd.idx + psi - ps.l] = run; }
-                    return { __iter: pd.__iter, idx: pd.idx + ps.r - ps.l };
+                    var ps = getRange(args[0], args[1]), pd = args[2].__iter ? args[2] : { __iter: args[2], idx: 0 }, run = 0, pop = args[3];
+                    var pOut = pd.rev ? revView(pd.__iter) : pd.__iter, pBase = pd.rev ? pd.__iter.length - 1 - pd.idx : pd.idx;
+                    for (var psi = ps.l; psi < ps.r; psi++) {
+                        var cv = ps.arr[psi];
+                        if (psi === ps.l) run = (cv && typeof cv === 'object') ? toNum(cv) : cv;
+                        else if (pop && (pop.__lambda || pop.__fn)) run = await callFnVal(pop, [run, cv], [], env);
+                        else run = typeof run === 'bigint' || typeof cv === 'bigint' ? arith('+', run, cv, node.line) : run + toNum(cv);
+                        pOut[pBase + psi - ps.l] = run;
+                    }
+                    return pd.rev ? { __iter: pd.__iter, idx: pd.idx - (ps.r - ps.l), rev: true } : { __iter: pd.__iter, idx: pd.idx + ps.r - ps.l };
                 }
                 case 'make_tuple': return args;
                 case 'distance': return itPos(args[1]) - itPos(args[0]);
@@ -3289,6 +3436,7 @@
         function getRange(beginArg, endArg) {
             var b = Array.isArray(beginArg) ? { __iter: beginArg, idx: 0 } : beginArg;
             var e = Array.isArray(endArg) ? { __iter: endArg, idx: 0 } : endArg;
+            if (b && b.rev && e && e.rev) { var n0 = b.__iter.length; return { arr: revView(b.__iter), l: n0 - 1 - b.idx, r: n0 - 1 - e.idx }; }
             if (b && b.__iter && e && e.__iter) return { arr: b.__iter, l: b.idx, r: e.idx };
             if (b && b.__iter && typeof e === 'number') return { arr: b.__iter, l: b.idx, r: e };
             return { arr: [], l: 0, r: 0 };
@@ -3331,7 +3479,7 @@
                         return pad(sgn(n < 0), type === 'G' ? body.toUpperCase() : body, true);
                     }
                     case 'c': return pad('', v && v.__cppType === 'char' ? String.fromCharCode(v.val) : String.fromCharCode(toNum(v)), false);
-                    case 's': { body = typeof v === 'string' ? v : (v && v.__cppType === 'char' ? String.fromCharCode(v.val) : (v === undefined ? '' : formatVal(v))); if (pr !== null) body = body.slice(0, pr); return pad('', body, false); }
+                    case 's': { body = typeof v === 'string' ? v : (v && v.__cp) ? cpStr(v) : (v && v.__cppType === 'char' ? String.fromCharCode(v.val) : (v === undefined ? '' : formatVal(v))); if (pr !== null) body = body.slice(0, pr); return pad('', body, false); }
                     case 'p': return pad('', '0x' + (Math.abs(Math.trunc(toNum(v))) * 8 + 0x7ffc0000).toString(16), false);
                 }
                 return m;
@@ -3362,7 +3510,7 @@
                     fnEnv.vars[p.name] = { isRef: true, target: lv, sty: p.type };
                 } else {
                     var v = i < argVals.length ? argVals[i] : (p.defVal ? await evalExpr(p.defVal, callerEnv) : defaultVal(p.type, []));
-                    fnEnv.vars[p.name] = { val: p.isArr ? v : castVal(sliceIfDerived(v, p.type), p.type), ty: p.isArr ? null : p.type };
+                    fnEnv.vars[p.name] = { val: p.isArr ? v : cloneIfValue(castVal(sliceIfDerived(v, p.type), p.type), p.type), ty: p.isArr ? null : p.type };      // tham trị: pair/struct/vector được sao chép (hàm sửa bản sao không đổi biến của nơi gọi)
                 }
             }
             if (fn.isCtor && thisObj && structs[fn.name] && structs[fn.name].base && !(fn.inits || []).some(function (it) { return it.name === structs[fn.name].base; }))
@@ -3432,13 +3580,14 @@
                     env.vars[d.name] = { isRef: true, target: await evalLValue(d.init, env), sty: d.varType };
                     continue;
                 } else if (d.init) {
-                    val = cloneIfValue(castVal(await evalExpr(d.init, env), d.varType), d.varType);
+                    var cpInit = d.varType.ptr === 1 && d.varType.base === 'char' ? await charPtrFrom(d.init, env) : null;
+                    val = cpInit || cloneIfValue(castVal(await evalExpr(d.init, env), d.varType), d.varType);
                 } else if (structs[d.varType.base] && !d.varType.ptr && hasCtor(d.varType.base)) {
                     val = await constructObj(d.varType.base, [], [], env);
                 } else {
                     val = defaultVal(d.varType, []);
                 }
-                env.vars[d.name] = { val: val, ty: (d.dims && d.dims.length) || d.varType.base === 'auto' ? null : d.varType };
+                env.vars[d.name] = (d.dims && d.dims.length) ? { val: val, ty: null, ety: d.varType, nd: d.dims.length } : { val: val, ty: d.varType.base === 'auto' ? null : d.varType };
             }
         }
 
@@ -3779,7 +3928,7 @@
                 // một vòng bằng đường chậm gốc
                 if (stmt.cond && !toNum(await evalExpr(stmt.cond, env))) return null;
                 var sg = await execStmt(stmt.body, env);
-                if (sg) { if (sg.__signal === 'break') return null; if (sg.__signal === 'return') return sg; }
+                if (sg) { if (sg.__signal === 'break') return null; if (sg.__signal === 'return' || sg.__signal === 'goto') return sg; }
                 if (stmt.type === 'for' && stmt.step) await evalExpr(stmt.step, env);
             }
         }
@@ -3788,9 +3937,23 @@
             var bEnv = { parent: env, vars: {} };
             for (var i = 0; i < block.stmts.length; i++) {
                 var sig = await execStmt(block.stmts[i], bEnv);
-                if (sig) return sig;
+                if (sig) {
+                    if (sig.__signal === 'goto') {                      // nhãn nằm ngay trong khối này → nhảy tới; không có → báo lên khối ngoài
+                        var gi = labelIndex(block, sig.label);
+                        if (gi >= 0) { i = gi - 1; continue; }
+                    }
+                    return sig;
+                }
             }
             return null;
+        }
+        function labelIndex(block, name) {
+            var m = block.__labels;
+            if (!m) {
+                m = block.__labels = Object.create(null);
+                block.stmts.forEach(function (st, ix) { for (var s = st; s && s.type === 'label'; s = s.stmt) m[s.name] = ix; });
+            }
+            return name in m ? m[name] : -1;
         }
 
         async function execStmt(stmt, env) {
@@ -3833,6 +3996,8 @@
                 case 'return': return { __signal: 'return', val: stmt.val ? await evalExpr(stmt.val, env) : 0 };
                 case 'break': return { __signal: 'break' };
                 case 'continue': return { __signal: 'continue' };
+                case 'goto': return { __signal: 'goto', label: stmt.label, line: stmt.line };
+                case 'label': return execStmt(stmt.stmt, env);
                 case 'if':
                     if (toNum(await evalExpr(stmt.cond, env))) return execStmt(stmt.thenB, env);
                     if (stmt.elseB) return execStmt(stmt.elseB, env);
@@ -3843,7 +4008,7 @@
                         var ws = await execStmt(stmt.body, env);
                         if (ws) {
                             if (ws.__signal === 'break') break;
-                            if (ws.__signal === 'return') return ws;
+                            if (ws.__signal === 'return' || ws.__signal === 'goto') return ws;
                         }
                     }
                     return null;
@@ -3852,7 +4017,7 @@
                         var ds = await execStmt(stmt.body, env);
                         if (ds) {
                             if (ds.__signal === 'break') break;
-                            if (ds.__signal === 'return') return ds;
+                            if (ds.__signal === 'return' || ds.__signal === 'goto') return ds;
                         }
                     } while (toNum(await evalExpr(stmt.cond, env)));
                     return null;
@@ -3867,7 +4032,7 @@
                         var fs = await execStmt(stmt.body, fEnv);
                         if (fs) {
                             if (fs.__signal === 'break') break;
-                            if (fs.__signal === 'return') return fs;
+                            if (fs.__signal === 'return' || fs.__signal === 'goto') return fs;
                         }
                         if (stmt.step) await evalExpr(stmt.step, fEnv);
                     }
@@ -3900,7 +4065,7 @@
                         var rs = await execStmt(stmt.body, rEnv);
                         if (rs) {
                             if (rs.__signal === 'break') break;
-                            if (rs.__signal === 'return') return rs;
+                            if (rs.__signal === 'return' || rs.__signal === 'goto') return rs;
                         }
                     }
                     return null;
@@ -3918,7 +4083,7 @@
                             var ss = await execStmt(c.stmts[si], env);
                             if (ss) {
                                 if (ss.__signal === 'break') return null;
-                                if (ss.__signal === 'return' || ss.__signal === 'continue') return ss;       // continue trong switch phải đi ra vòng lặp ngoài
+                                if (ss.__signal === 'return' || ss.__signal === 'continue' || ss.__signal === 'goto') return ss;       // continue trong switch phải đi ra vòng lặp ngoài
                             }
                         }
                     }
