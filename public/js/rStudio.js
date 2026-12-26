@@ -20,6 +20,9 @@ const cm = CodeMirror($('rEditor'), {
   }
 });
 
+// Gợi ý code (public/js/codeHint.js): mặc định TẮT
+if (window.CodeHint && $('rHint')) window.CodeHint.attachCodeMirror(cm, { lang: 'r', file: 'main.r', button: $('rHint') });
+
 let snapshot = null;      // bản lưu biến gần nhất, dùng khi phải khởi động lại R
 let kept = [];            // bản sao file trong thư mục làm việc, phòng khi R treo hẳn (không đọc lại được)
 let abort = null;         // bỏ lần chạy đang treo

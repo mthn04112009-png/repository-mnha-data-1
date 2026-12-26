@@ -14,6 +14,8 @@ block content
             button#rRun(type="button", title="Ctrl+Enter") Run
             button#rSource(type="button", title="F5 / Ctrl+Shift+Enter") Source
             button#rStop(type="button") ■ Stop
+            if !online
+                button#rHint(type="button") Code hints: Off
             button#rFold(type="button") Collapse All
             button#rUnfold(type="button") Expand All
             a(href="/code/r") Files
@@ -77,4 +79,6 @@ block content
     script(src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/brace-fold.min.js", crossorigin="anonymous")
     script(src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js", crossorigin="anonymous")
     script(src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/anyword-hint.min.js", crossorigin="anonymous")
+    script(src="/js/codeHintData.js")
+    script(src="/js/codeHint.js")
     script(type="module", src="/js/rStudio.js")

@@ -42,6 +42,20 @@
         if (!kit || !kit.canComment) $('btnComment').classList.add('hidden');
         else { $('btnComment').onmousedown = function (e) { e.preventDefault(); }; $('btnComment').onclick = function () { ed.focus(); if (fold) fold.beforeEdit(); kit.comment(); }; }
     }
+    // Gợi ý code (public/js/codeHint.js): mặc định TẮT; emu8086 không có. Bật lần đầu mới tải các file cùng thư mục để biết lớp/bảng ở file khác.
+    if (window.CodeHint && $('btnHint')) {
+        var hintSources = [], hintLoaded = false;
+        CodeHint.attach(ed, {
+            lang: P.lang, file: P.file, button: $('btnHint'), sources: function () { return hintSources; },
+            onEnable: function () {
+                if (hintLoaded || !/^(java|cpp|python|sql)$/.test(P.lang)) return;
+                hintLoaded = true;
+                api('GET', '/code/' + P.lang + '/siblings?hint=1&dir=' + encodeURIComponent(P.dir || '') + '&file=' + encodeURIComponent(P.file || ''))
+                    .then(function (j) { hintSources = (j.files || []).map(function (f) { return f.content; }); })
+                    .catch(function () { hintLoaded = false; });
+            }
+        });
+    }
     ['btnFoldAll', 'btnUnfoldAll'].forEach(function (id) {
         var b = $(id); if (!b) return;
         if (!fold) { b.classList.add('hidden'); return; }

@@ -104,6 +104,21 @@ async function rSiblings(req, lang, dir, file, online) {
     return out;
 }
 
+// Gợi ý code: mã nguồn của các file cùng thư mục (lớp/hàm/bảng khai báo ở file khác). Tổng tối đa 600KB.
+const HINT_EXTS = { java: /\.java$/i, cpp: /\.(h|hpp|hh|hxx)$/i, python: /\.py$/i, sql: /\.sql$/i };
+async function hintSiblings(req, lang, dir, file) {
+    const re = HINT_EXTS[lang.key], out = [];
+    if (!re) return out;
+    try {
+        const { files } = await store.list(uidOf(req), lang.key, dir);
+        const names = files.filter((f) => f !== file && re.test(f)).slice(0, 20);
+        const contents = await Promise.all(names.map((n) => store.readFile(uidOf(req), lang.key, dir, n).catch(() => null)));
+        let size = 0;
+        contents.forEach((content, i) => { if (content !== null && (size += content.length) <= 600 * 1024) out.push({ name: names[i], content }); });
+    } catch (e) { console.error('[hint] nạp file cùng thư mục:', e.message); }
+    return out;
+}
+
 // Dựng trang trình soạn (dùng chung cho file của tôi và code xem trên mạng)
 function renderEditor(req, res, { lang, dir, file, content, results, online, githubUrl, shareLabel, folderUrl, dbDir, contentUrl }) {
     const runnable = (lang.runExts || [lang.runExt]).some((e) => file.toLowerCase().endsWith('.' + e));
@@ -447,6 +462,7 @@ exports.warmup = wrap(async (req, res) => {      // đánh thức runner (Render
 exports.siblings = wrap(async (req, res) => {     // các .txt cùng thư mục (để trình duyệt nạp vào thư mục ảo khi chạy C++)
     const lang = langOf(req);
     const dir = store.cleanDir(req.query.dir || '').join('/');
+    if (req.query.hint) return res.json({ files: await hintSiblings(req, lang, dir, String(req.query.file || '')) });
     res.json({ files: lang.key === 'cpp' ? await store.siblingTextFiles(uidOf(req), lang.key, dir) : [] });
 });
 exports.siblingsPost = wrap(async (req, res) => {    // như siblings nhưng theo code đang soạn (kể cả chưa lưu) + header #include; hỗ trợ code xem trên mạng

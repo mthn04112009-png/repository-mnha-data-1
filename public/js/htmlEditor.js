@@ -39,6 +39,8 @@
         if (!kit || !kit.canComment || P.readOnly) bc.classList.add('hidden');
         else { bc.onmousedown = function (e) { e.preventDefault(); }; bc.onclick = function () { ed.focus(); if (fold) fold.beforeEdit(); kit.comment(); }; }
     }
+    // Gợi ý code (public/js/codeHint.js): mặc định TẮT
+    if (window.CodeHint && $('btnHint')) CodeHint.attach(ed, { lang: 'html', file: P.file, readOnly: !!P.readOnly, button: $('btnHint') });
     ['btnFoldAll', 'btnUnfoldAll'].forEach(function (id) {
         var b = $(id); if (!b) return;
         if (!fold) { b.classList.add('hidden'); return; }

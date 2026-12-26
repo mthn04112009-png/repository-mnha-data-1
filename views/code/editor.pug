@@ -60,7 +60,10 @@ block content
                     div(class="code-gutter", id="gutter")
                     textarea(id="editor", spellcheck="false", wrap="off")
             div(class="code-right")
-                div(class="code-panel-title") Ứng dụng code &amp; kết quả chạy
+                div(class="code-panel-title")
+                    | Ứng dụng code &amp; kết quả chạy
+                    if lang.key !== "emu8086" && !online
+                        button(id="btnHint", type="button", class="code-btn ch-inpanel") Hướng dẫn code: Tắt
                 if lang.key === "emu8086"
                     div(class="emu-regs", id="emuRegs")
                 div(class="code-term", id="term", tabindex="0")
@@ -122,4 +125,7 @@ block content
     script(src="/js/sqlGrid.js")
     script(src="/js/memScan.js")
     script(src="/js/bigSave.js")
+    if lang.key !== "emu8086"
+        script(src="/js/codeHintData.js")
+        script(src="/js/codeHint.js")
     script(src="/js/codeEditor.js")
